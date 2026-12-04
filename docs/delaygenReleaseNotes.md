@@ -8,6 +8,11 @@ nav_order: 2
 delaygenReleaseNotes
 ====================
 
+Release 1.2.5 (unreleased)
+--------------------------
+
+Fixed C23 build issues
+
 Release 1.2.4
 -------------
 
