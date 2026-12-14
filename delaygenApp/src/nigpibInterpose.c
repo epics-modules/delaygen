@@ -227,6 +227,8 @@ static asynStatus readIt(void *ppvt,asynUser *pasynUser,char *data,size_t maxcha
 {
     asynStatus status;
     ioPvt* pioPvt=(ioPvt*)ppvt;
+    char* peos;
+    int nread;
 
     pasynUser->timeout = pioPvt->timeout;
 
@@ -234,12 +236,32 @@ static asynStatus readIt(void *ppvt,asynUser *pasynUser,char *data,size_t maxcha
     status = pioPvt->pasynOctet->write(pioPvt->octetPvt,pasynUser,pioPvt->wbuf,strlen(pioPvt->wbuf),nbytesTransfered);
     if( ASYN_NOTOK(status) ) return( status );
 
-    status = pioPvt->pasynOctet->read(pioPvt->octetPvt,pasynUser,pioPvt->rbuf,(pioPvt->bsiz+4),nbytesTransfered,eomReason);
+    nread = MIN(pioPvt->bsiz+4,(int)sizeof(pioPvt->rbuf)-1);
+    status = pioPvt->pasynOctet->read(pioPvt->octetPvt,pasynUser,pioPvt->rbuf,nread,nbytesTransfered,eomReason);
     if( ASYN_NOTOK(status) ) return( status );
 
-    *strstr(pioPvt->rbuf,"\r\n")='\0';
-    pioPvt->rbuf[*nbytesTransfered=MIN(strlen(pioPvt->rbuf),maxchars)]='\0';
-    strcpy(data,pioPvt->rbuf);
+    /* NUL-terminate at the actual byte count: the underlying read does not,
+     * and the device pads its RS-232 response with trailing NULs that would
+     * otherwise corrupt the strstr()/strlen() scan below. */
+    pioPvt->rbuf[MIN(*nbytesTransfered,(size_t)(sizeof(pioPvt->rbuf)-1))]='\0';
+
+    /* The converter terminates the payload with "\r\n". If it is missing the
+     * response is incomplete, so report a timeout rather than handing back a
+     * partial or stale buffer that strict record conversions cannot parse. */
+    peos = strstr(pioPvt->rbuf,"\r\n");
+    if( peos==NULL )
+    {
+        epicsSnprintf(pasynUser->errorMessage,pasynUser->errorMessageSize,
+            "%s nigpib readIt: no \"\\r\\n\" terminator in response",pioPvt->ioport);
+        *nbytesTransfered=0;
+        return( asynTimeout );
+    }
+    *peos='\0';
+
+    *nbytesTransfered=MIN(strlen(pioPvt->rbuf),maxchars);
+    memcpy(data,pioPvt->rbuf,*nbytesTransfered);
+    if(*nbytesTransfered<maxchars) data[*nbytesTransfered]='\0';
+    if(eomReason) *eomReason=ASYN_EOM_EOS;
 
     return( asynSuccess );
 }
